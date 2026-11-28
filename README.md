@@ -59,8 +59,10 @@ Rules are enforced inside Convex functions (`requireUser`, `requireAdmin`, and o
 
 ```bash
 npm install
-npx convex dev            # logs in, creates a dev deployment, writes NEXT_PUBLIC_CONVEX_URL to .env.local
+npx convex dev --configure new --dev-deployment local   # Convex runs on your machine, next to n8n
 ```
+
+Running Convex locally lets it call n8n at `localhost:5678` directly, so the whole system runs on one machine with no tunnel. `npx convex dev` writes `NEXT_PUBLIC_CONVEX_URL` (port 3212) and the HTTP actions URL (port 3213) to `.env.local`. Keep it running in its own terminal.
 
 ### 2. Clerk
 
@@ -91,7 +93,21 @@ docker compose up -d
 docker compose exec n8n n8n import:workflow --separate --input=/workflows
 ```
 
-Open http://localhost:5678, then activate **LendLoop – Request notification** and **LendLoop – Overdue reminders**. Both use **LendLoop – Error handler** as their error workflow.
+Activate the two main workflows (or toggle them on at http://localhost:5678):
+
+```bash
+docker compose exec n8n n8n update:workflow --id=LLrequestNotify1 --active=true
+docker compose exec n8n n8n update:workflow --id=LLoverdueRemind1 --active=true
+docker compose restart n8n
+```
+
+Both use **LendLoop – Error handler** as their error workflow. To run the reminder job now instead of waiting for 08:00, use **Run now (manual)** in the n8n editor, or:
+
+```bash
+docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id LLoverdueRemind1
+```
+
+For a local Convex backend, set `LENDLOOP_CONVEX_SITE_URL=http://host.docker.internal:3213` in `.env.n8n`.
 
 > A Convex **cloud** deployment can't reach `localhost`. Either run Convex locally (`npx convex dev --local`) or expose n8n with a tunnel (or n8n Cloud) and use that URL for `N8N_REQUEST_WEBHOOK_URL`.
 
