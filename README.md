@@ -102,6 +102,17 @@ npm run dev               # http://localhost:3000
 npx convex run seed:demo  # optional: demo users, tools and one overdue loan
 ```
 
+### Testing both roles
+
+Admins come from the `ADMIN_EMAILS` Convex variable, so you choose who is admin on your own deployment:
+
+1. `npx convex env set ADMIN_EMAILS you@example.com`, then sign in with that email. You'll see an **Admin** link.
+2. In an incognito window, sign up as a second user. In a Clerk **development** instance, any email containing `+clerk_test` (e.g. `you+clerk_test@example.com`) accepts the verification code `424242`, so no real inbox is needed.
+3. As the second user, request to borrow one of your tools. As the admin, approve it, mark it returned, and check the Admin page (all loans, remove listing, Trusted Lender).
+4. To confirm roles are enforced server-side: as the second user, open `/admin`. The page refuses, and calling an admin mutation from the browser console returns "Admins only".
+
+Role changes apply on the next sign-in.
+
 ### Tests
 
 ```bash
