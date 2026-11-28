@@ -1,0 +1,32 @@
+{
+  "id": "LLerrorHandler01",
+  "name": "LendLoop – Error handler",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "c3a3b3c3-0003-4000-8000-000000000001",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [0, 300],
+      "parameters": {}
+    },
+    {
+      "id": "c3a3b3c3-0003-4000-8000-000000000002",
+      "name": "Report failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Every failed run of the LendLoop workflows lands here, so nothing fails silently.\n// In production, route this to Slack/Discord/PagerDuty instead of the log.\nconst e = $input.first().json;\nconst summary = {\n  workflow: e.workflow && e.workflow.name,\n  executionId: e.execution && e.execution.id,\n  executionUrl: e.execution && e.execution.url,\n  failedNode: e.execution && e.execution.lastNodeExecuted,\n  message: e.execution && e.execution.error && e.execution.error.message\n};\nconsole.error('[LendLoop automation failure]', JSON.stringify(summary));\nreturn [{ json: summary }];"
+      }
+    }
+  ],
+  "connections": {
+    "On workflow error": { "main": [[{ "node": "Report failure", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {}
+}

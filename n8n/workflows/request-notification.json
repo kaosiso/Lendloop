@@ -1,0 +1,120 @@
+{
+  "id": "LLrequestNotify1",
+  "name": "LendLoop – Request notification",
+  "active": false,
+  "settings": { "executionOrder": "v1", "errorWorkflow": "LLerrorHandler01" },
+  "nodes": [
+    {
+      "id": "c1a1b1c1-0001-4000-8000-000000000001",
+      "name": "Webhook from Convex",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300],
+      "webhookId": "lendloop-request",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request",
+        "responseMode": "responseNode",
+        "options": { "rawBody": true }
+      }
+    },
+    {
+      "id": "c1a1b1c1-0001-4000-8000-000000000002",
+      "name": "Verify HMAC signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Verifies X-LendLoop-Signature = hex(HMAC_SHA256(secret, `${timestamp}.${rawBody}`)).\n// The secret comes from the LENDLOOP_OUTBOUND_SECRET environment variable, never from this workflow.\nconst crypto = require('crypto');\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst secret = $env.LENDLOOP_OUTBOUND_SECRET;\nconst ts = Number(headers['x-lendloop-timestamp']);\nconst sig = String(headers['x-lendloop-signature'] || '');\n\nlet raw;\ntry {\n  raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n} catch (e) {\n  raw = JSON.stringify(item.json.body);\n}\n\nfunction fail(reason) { return [{ json: { valid: false, reason } }]; }\nif (!secret) return fail('LENDLOOP_OUTBOUND_SECRET is not set');\nif (!Number.isInteger(ts) || !sig) return fail('missing signature headers');\nif (Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) return fail('timestamp outside allowed window');\n\nconst expected = crypto.createHmac('sha256', secret).update(`${ts}.${raw}`).digest('hex');\nconst a = Buffer.from(expected);\nconst b = Buffer.from(sig.toLowerCase());\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return fail('signature mismatch');\n\n// Keep only the fields the notification needs.\nconst p = JSON.parse(raw);\nreturn [{ json: {\n  valid: true,\n  idempotencyKey: p.idempotencyKey,\n  status: p.status,\n  toolName: p.toolName,\n  startDate: p.startDate,\n  endDate: p.endDate,\n  to: p.recipient && p.recipient.email,\n  firstName: p.recipient && p.recipient.firstName,\n  counterpartFirstName: p.counterpartFirstName\n} }];"
+      }
+    },
+    {
+      "id": "c1a1b1c1-0001-4000-8000-000000000003",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [480, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "valid-check",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c1a1b1c1-0001-4000-8000-000000000004",
+      "name": "Build message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 200],
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForEachItem",
+        "jsCode": "const j = $json;\nconst dates = `${j.startDate} to ${j.endDate}`;\nconst text = {\n  pending: `${j.counterpartFirstName} asked to borrow your ${j.toolName} (${dates}).`,\n  approved: `${j.counterpartFirstName} approved your request for the ${j.toolName} (${dates}).`,\n  declined: `${j.counterpartFirstName} declined your request for the ${j.toolName}.`,\n  cancelled: `${j.counterpartFirstName} cancelled their request for your ${j.toolName}.`,\n  returned: `Thanks for returning the ${j.toolName}!`\n}[j.status] || `Your LendLoop request for the ${j.toolName} changed to ${j.status}.`;\nreturn { json: { idempotencyKey: j.idempotencyKey, to: j.to, subject: `LendLoop: ${j.toolName}`, text: `Hi ${j.firstName}, ${text}` } };"
+      }
+    },
+    {
+      "id": "c1a1b1c1-0001-4000-8000-000000000005",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 200],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Mock channel: logs the notification. Swap this node for Gmail / SMTP / Slack / Discord in production.\nif (!$json.to) throw new Error('Recipient has no email address');\nconsole.log(`[LendLoop notification] to=${$json.to} subject=\"${$json.subject}\" text=\"${$json.text}\"`);\nreturn { json: { delivered: true, channel: 'log', idempotencyKey: $json.idempotencyKey } };"
+      }
+    },
+    {
+      "id": "c1a1b1c1-0001-4000-8000-000000000006",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1200, 200],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, idempotencyKey: $json.idempotencyKey } }}",
+        "options": { "responseCode": 200 }
+      }
+    },
+    {
+      "id": "c1a1b1c1-0001-4000-8000-000000000007",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [720, 420],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.reason } }}",
+        "options": { "responseCode": 401 }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook from Convex": { "main": [[{ "node": "Verify HMAC signature", "type": "main", "index": 0 }]] },
+    "Verify HMAC signature": { "main": [[{ "node": "Signature valid?", "type": "main", "index": 0 }]] },
+    "Signature valid?": {
+      "main": [
+        [{ "node": "Build message", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build message": { "main": [[{ "node": "Send notification (mock)", "type": "main", "index": 0 }]] },
+    "Send notification (mock)": { "main": [[{ "node": "Respond 200", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {}
+}

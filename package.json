@@ -6,9 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test tests/signature.test.ts",
+    "test:e2e": "node --test tests/http-endpoints.test.ts"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.10.10",
+    "convex": "^1.51.0",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"

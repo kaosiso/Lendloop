@@ -1,0 +1,121 @@
+{
+  "id": "LLoverdueRemind1",
+  "name": "LendLoop – Overdue reminders",
+  "active": false,
+  "settings": { "executionOrder": "v1", "errorWorkflow": "LLerrorHandler01" },
+  "nodes": [
+    {
+      "id": "c2a2b2c2-0002-4000-8000-000000000001",
+      "name": "Every day at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 300],
+      "parameters": { "rule": { "interval": [{ "field": "days", "triggerAtHour": 8 }] } }
+    },
+    {
+      "id": "c2a2b2c2-0002-4000-8000-000000000002",
+      "name": "Sign fetch request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForAllItems",
+        "jsCode": "// GET has an empty body, so we sign `${timestamp}.` with LENDLOOP_INBOUND_SECRET.\nconst crypto = require('crypto');\nconst secret = $env.LENDLOOP_INBOUND_SECRET;\nif (!secret) throw new Error('LENDLOOP_INBOUND_SECRET is not set');\nconst timestamp = Math.floor(Date.now() / 1000);\nconst signature = crypto.createHmac('sha256', secret).update(`${timestamp}.`).digest('hex');\nreturn [{ json: { timestamp: String(timestamp), signature } }];"
+      }
+    },
+    {
+      "id": "c2a2b2c2-0002-4000-8000-000000000003",
+      "name": "Fetch overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL }}/n8n/overdue-loans",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-LendLoop-Timestamp", "value": "={{ $json.timestamp }}" },
+            { "name": "X-LendLoop-Signature", "value": "={{ $json.signature }}" }
+          ]
+        },
+        "options": { "timeout": 15000 }
+      }
+    },
+    {
+      "id": "c2a2b2c2-0002-4000-8000-000000000004",
+      "name": "One item per loan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300],
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { date, loans } = $input.first().json;\nreturn (loans || []).map((l) => ({ json: { date, ...l } }));"
+      }
+    },
+    {
+      "id": "c2a2b2c2-0002-4000-8000-000000000005",
+      "name": "Send reminder (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 300],
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Mock channel: logs the reminder. A failure here is recorded as status \"failed\" in Convex\n// rather than stopping the run, so one bad address doesn't block everyone else's reminder.\nlet status = 'sent';\nlet detail;\ntry {\n  if (!$json.borrower || !$json.borrower.email) throw new Error('Borrower has no email address');\n  console.log(`[LendLoop reminder] to=${$json.borrower.email} text=\"Hi ${$json.borrower.firstName}, the ${$json.toolName} was due back on ${$json.dueDate}. Please return it soon.\"`);\n} catch (e) {\n  status = 'failed';\n  detail = String(e.message).slice(0, 200);\n}\nreturn { json: { loanId: $json.loanId, date: $json.date, status, detail } };"
+      }
+    },
+    {
+      "id": "c2a2b2c2-0002-4000-8000-000000000006",
+      "name": "Sign write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 300],
+      "parameters": {
+        "language": "javaScript",
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.LENDLOOP_INBOUND_SECRET;\nif (!secret) throw new Error('LENDLOOP_INBOUND_SECRET is not set');\n// Convex keys the write-back by loanId + date, so a retry of this request can't create a duplicate.\nconst body = JSON.stringify({ loanId: $json.loanId, date: $json.date, status: $json.status, detail: $json.detail });\nconst timestamp = Math.floor(Date.now() / 1000);\nconst signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\nreturn { json: { body, timestamp: String(timestamp), signature } };"
+      }
+    },
+    {
+      "id": "c2a2b2c2-0002-4000-8000-000000000007",
+      "name": "Write status to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1320, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL }}/n8n/reminder-status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-LendLoop-Timestamp", "value": "={{ $json.timestamp }}" },
+            { "name": "X-LendLoop-Signature", "value": "={{ $json.signature }}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": { "timeout": 15000 }
+      }
+    }
+  ],
+  "connections": {
+    "Every day at 08:00": { "main": [[{ "node": "Sign fetch request", "type": "main", "index": 0 }]] },
+    "Sign fetch request": { "main": [[{ "node": "Fetch overdue loans", "type": "main", "index": 0 }]] },
+    "Fetch overdue loans": { "main": [[{ "node": "One item per loan", "type": "main", "index": 0 }]] },
+    "One item per loan": { "main": [[{ "node": "Send reminder (mock)", "type": "main", "index": 0 }]] },
+    "Send reminder (mock)": { "main": [[{ "node": "Sign write-back", "type": "main", "index": 0 }]] },
+    "Sign write-back": { "main": [[{ "node": "Write status to Convex", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {}
+}
